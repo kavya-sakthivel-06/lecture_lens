@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 from pathlib import Path
 import uuid
-
+from slide_models import SlideDeck
 from database import SessionLocal
 from models import Lecture
 from schemas import LectureCreate
@@ -33,6 +33,8 @@ app.add_middleware(
 
 UPLOAD_DIR = Path(__file__).resolve().parent / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+SLIDES_DIR = UPLOAD_DIR / "slides"
+SLIDES_DIR.mkdir(parents=True, exist_ok=True)
 
 ALLOWED_EXTENSIONS = {
     ".mp3", ".wav", ".m4a",
@@ -223,3 +225,70 @@ async def get_lecture_transcript(lecture_id: int):
         )
 
     return result
+@app.post("/lectures/{lecture_id}/slides/upload")
+async def upload_slides(
+    lecture_id: int,
+    slide_file: UploadFile = File(...),
+    db: Session = Depends(get_db)
+):
+    # Check whether the lecture exists
+    lecture = db.query(Lecture).filter(
+        Lecture.id == lecture_id
+    ).first()
+
+    if not lecture:
+        raise HTTPException(
+            status_code=404,
+            detail="Lecture not found"
+        )
+
+    # Check the uploaded file
+    original_filename = slide_file.filename or "slides.pdf"
+
+    if Path(original_filename).suffix.lower() != ".pdf":
+        raise HTTPException(
+            status_code=400,
+            detail="Only PDF files are allowed"
+        )
+
+    # Generate a unique filename
+    unique_filename = f"{uuid.uuid4().hex}.pdf"
+    file_path = SLIDES_DIR / unique_filename
+
+    try:
+        # Save PDF to the server
+        with open(file_path, "wb") as buffer:
+            while chunk := await slide_file.read(1024 * 1024):
+                buffer.write(chunk)
+
+        # Create database record
+        new_deck = SlideDeck(
+            lecture_id=lecture_id,
+            original_filename=original_filename,
+            pdf_path=str(file_path)
+        )
+
+        db.add(new_deck)
+        db.commit()
+        db.refresh(new_deck)
+
+        return {
+            "message": "Slide deck uploaded successfully!",
+            "deck_id": new_deck.id,
+            "lecture_id": lecture_id,
+            "filename": original_filename
+        }
+
+    except Exception:
+        db.rollback()
+
+        if file_path.exists():
+            file_path.unlink()
+
+        raise HTTPException(
+            status_code=500,
+            detail="Could not save slide deck"
+        )
+
+    finally:
+        await slide_file.close()
