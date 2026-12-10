@@ -5,15 +5,21 @@ from fastapi import (
 )
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
+from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 import uuid
-from slide_models import SlideDeck
+
+from slide_models import SlideDeck, SlidePage
 from database import SessionLocal
 from models import Lecture
 from schemas import LectureCreate
 from transcription import transcribe_audio
 from save_transcript import save_transcript
 from get_transcript import get_transcript
+
+# Slide extraction imports
+from extract_slides import extract_slides
+from save_slides import save_slides
 
 
 app = FastAPI(
@@ -33,6 +39,7 @@ app.add_middleware(
 
 UPLOAD_DIR = Path(__file__).resolve().parent / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
 SLIDES_DIR = UPLOAD_DIR / "slides"
 SLIDES_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -225,6 +232,9 @@ async def get_lecture_transcript(lecture_id: int):
         )
 
     return result
+
+
+# UPLOAD SLIDE DECK
 @app.post("/lectures/{lecture_id}/slides/upload")
 async def upload_slides(
     lecture_id: int,
@@ -292,3 +302,93 @@ async def upload_slides(
 
     finally:
         await slide_file.close()
+
+
+# EXTRACT AND SAVE SLIDES
+@app.post("/slide-decks/{deck_id}/extract")
+async def extract_lecture_slides(
+    deck_id: int,
+    db: Session = Depends(get_db)
+):
+    # Find the uploaded slide deck
+    deck = db.query(SlideDeck).filter(
+        SlideDeck.id == deck_id
+    ).first()
+
+    if not deck:
+        raise HTTPException(
+            status_code=404,
+            detail="Slide deck not found"
+        )
+
+    pdf_path = Path(deck.pdf_path)
+
+    if not pdf_path.exists():
+        raise HTTPException(
+            status_code=404,
+            detail="PDF file not found on server"
+        )
+
+    # Create a folder for extracted slide images
+    output_dir = SLIDES_DIR / "pages" / f"deck_{deck_id}"
+
+    try:
+        # Extract text and images
+        extracted_slides = extract_slides(
+            pdf_path,
+            output_dir
+        )
+
+        # Save extracted slides to PostgreSQL
+        save_slides(
+            deck_id,
+            extracted_slides
+        )
+
+        return {
+            "message": "Slides extracted and saved successfully!",
+            "deck_id": deck_id,
+            "total_slides": len(extracted_slides),
+            "slides": extracted_slides
+        }
+
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Slide extraction failed: {str(e)}"
+        )
+@app.get("/slide-decks/{deck_id}/slides")
+async def get_deck_slides(
+    deck_id: int,
+    db: Session = Depends(get_db)
+):
+    # Check whether the deck exists
+    deck = db.query(SlideDeck).filter(
+        SlideDeck.id == deck_id
+    ).first()
+
+    if not deck:
+        raise HTTPException(
+            status_code=404,
+            detail="Slide deck not found"
+        )
+
+    # Retrieve all pages in order
+    slides = db.query(SlidePage).filter(
+        SlidePage.deck_id == deck_id
+    ).order_by(SlidePage.page_number).all()
+
+    return {
+        "deck_id": deck_id,
+        "lecture_id": deck.lecture_id,
+        "filename": deck.original_filename,
+        "total_slides": len(slides),
+        "slides": [
+            {
+                "page_number": slide.page_number,
+                "text_content": slide.text_content,
+                "image_path": slide.image_path
+            }
+            for slide in slides
+        ]
+    }
