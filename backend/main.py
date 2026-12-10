@@ -42,6 +42,11 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 SLIDES_DIR = UPLOAD_DIR / "slides"
 SLIDES_DIR.mkdir(parents=True, exist_ok=True)
+app.mount(
+    "/slide-images",
+    StaticFiles(directory=str(SLIDES_DIR)),
+    name="slide-images"
+)
 
 ALLOWED_EXTENSIONS = {
     ".mp3", ".wav", ".m4a",
