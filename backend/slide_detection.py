@@ -1,34 +1,28 @@
+
 import cv2
-from pathlib import Path
 
-
-def detect_slide_changes(frames, threshold=0.90):
-
+def detect_slide_changes(frames, threshold=0.95):
     changes = []
-
     previous_frame = None
 
     for frame in frames:
 
-        # Read the current image
+        # Read video frame
         current_frame = cv2.imread(frame["frame_path"])
 
         if current_frame is None:
             continue
 
-        # Resize images for faster comparison
-        current_frame = cv2.resize(
-            current_frame,
-            (640, 360)
-        )
+        # Extract only the whiteboard region
+        whiteboard = current_frame[46:308, 8:466]
 
         # Convert to grayscale
         current_gray = cv2.cvtColor(
-            current_frame,
+            whiteboard,
             cv2.COLOR_BGR2GRAY
         )
 
-        # First frame is always a reference point
+        # First frame is always recorded
         if previous_frame is None:
             changes.append({
                 "timestamp": frame["timestamp"],
@@ -40,20 +34,20 @@ def detect_slide_changes(frames, threshold=0.90):
             previous_frame = current_gray
             continue
 
-        # Compare consecutive frames
+        # Compare consecutive whiteboard images
         difference = cv2.absdiff(
             previous_frame,
             current_gray
         )
 
-        # Calculate visual similarity
-        similarity = 1 - (
-            difference.mean() / 255
-        )
+        similarity = 1 - (difference.mean() / 255)
+        print(
+                f"Timestamp: {frame['timestamp']}s | "
+                f"Similarity: {similarity:.4f}"
+            )
 
-        # Detect major visual changes
+
         if similarity < threshold:
-
             changes.append({
                 "timestamp": frame["timestamp"],
                 "frame_path": frame["frame_path"],
